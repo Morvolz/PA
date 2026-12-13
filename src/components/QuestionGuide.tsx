@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -16,20 +16,25 @@ import {
   Zap,
 } from 'lucide-react';
 import { EXAM_QUESTIONS, MODULES, type ExamQuestion, type LabTabId } from '../data/questions';
+import { guideHash, type TicketAnchor } from '../utils/guideLocation';
+import { FormulaBlock } from './FormulaBlock';
+import { StudyAnswerBody, StudyIntuition, StudyParagraphs, StudySummaryPoint, StudyText } from './StudyReading';
 
 interface QuestionGuideProps {
   selectedId: number;
-  onSelectId: (id: number) => void;
+  review: boolean;
+  onSelectView: (review: boolean) => void;
+  onSelectId: (id: number, anchor?: TicketAnchor) => void;
   masteredIds: number[];
   onToggleMastered: (id: number) => void;
   onOpenLab: (tab: LabTabId, preset?: Record<string, number | string>) => void;
   onOpenQuizForTicket: (questionId: number) => void;
 }
 
-type GuideViewMode = 'full' | 'cram';
-
 export function QuestionGuide({
   selectedId,
+  review,
+  onSelectView,
   onSelectId,
   masteredIds,
   onToggleMastered,
@@ -40,7 +45,10 @@ export function QuestionGuide({
   const [onlyUnmastered, setOnlyUnmastered] = useState(false);
   const [mobileListOpen, setMobileListOpen] = useState(false);
   const [prereqOpen, setPrereqOpen] = useState(true);
-  const [viewMode, setViewMode] = useState<GuideViewMode>('full');
+  const [reviewModule, setReviewModule] = useState<string | null>(null);
+  const mobilePicker = useRef<HTMLButtonElement>(null);
+  const ticketIndex = useRef<HTMLElement>(null);
+  const ticketList = useRef<HTMLDivElement>(null);
 
   const totalCount = EXAM_QUESTIONS.length;
 
@@ -65,62 +73,103 @@ export function QuestionGuide({
   }, [searchQuery, onlyUnmastered, masteredIds]);
 
   const isMastered = masteredIds.includes(currentQuestion.id);
+  const ticketHash = (id: number, anchor?: TicketAnchor) => guideHash({ section: 'questions', id, anchor });
+  const activeReviewModule = reviewModule ?? currentQuestion.moduleId;
+  const reviewQuestions = activeReviewModule === 'all'
+    ? filteredQuestions
+    : filteredQuestions.filter((item) => item.moduleId === activeReviewModule);
+
+  useEffect(() => {
+    if (mobileListOpen) ticketIndex.current?.focus({ preventScroll: true });
+  }, [mobileListOpen]);
+
+  useEffect(() => {
+    const list = ticketList.current;
+    const active = list?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!list?.clientHeight || !active) return;
+    if (active.offsetTop < list.scrollTop) list.scrollTop = active.offsetTop;
+    if (active.offsetTop + active.offsetHeight > list.scrollTop + list.clientHeight) {
+      list.scrollTop = active.offsetTop + active.offsetHeight - list.clientHeight;
+    }
+  }, [selectedId, mobileListOpen, review, filteredQuestions]);
+
+  function followTicket(event: MouseEvent<HTMLAnchorElement>, id: number, anchor?: TicketAnchor) {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    event.preventDefault();
+    if (anchor === 'prerequisites') setPrereqOpen(true);
+    setMobileListOpen(false);
+    onSelectId(id, anchor);
+  }
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-4 sm:px-6 sm:py-6 lg:py-8">
-      {/* Top View Mode Bar + Mobile Switcher */}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="lg:hidden w-full sm:w-auto">
-          <button
-            type="button"
-            onClick={() => setMobileListOpen((v) => !v)}
-            className="flex w-full items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-900"
-          >
-            <span>
-              Билет {currentQuestion.id} / {totalCount} · {currentQuestion.shortTitle}
-            </span>
-            {mobileListOpen ? (
-              <ChevronUp className="h-4 w-4 text-slate-500" aria-hidden="true" />
-            ) : (
-              <ChevronDown className="h-4 w-4 text-slate-500" aria-hidden="true" />
-            )}
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setViewMode('full')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-2 text-sm font-medium transition-colors ${
-              viewMode === 'full'
-                ? 'bg-slate-900 text-white'
-                : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            <BookOpen className="h-4 w-4" aria-hidden="true" />
-            Полный разбор билета
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('cram')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-2 text-sm font-medium transition-colors ${
-              viewMode === 'cram'
-                ? 'bg-sky-700 text-white'
-                : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            <Zap className="h-4 w-4" aria-hidden="true" />
-            Шпаргалка перед зачётом ({filteredQuestions.length})
-          </button>
-        </div>
+    <div id={guideHash({ section: 'questions', id: currentQuestion.id, review }).slice(1)} className="study-root mx-auto max-w-7xl px-4 py-4 sm:px-6 sm:py-6 lg:py-8">
+      <div className="sticky top-14 z-20 -mx-4 mb-2 bg-slate-50 px-4 py-2 sm:top-16 lg:hidden">
+        <button
+          ref={mobilePicker}
+          type="button"
+          onClick={() => setMobileListOpen((v) => !v)}
+          aria-expanded={mobileListOpen}
+          aria-controls="ticket-index"
+          className="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 text-left text-sm font-semibold text-slate-900"
+        >
+          <span className="min-w-0 truncate">
+            Билет {currentQuestion.id} / {totalCount} · {currentQuestion.shortTitle}
+          </span>
+          {mobileListOpen ? (
+            <ChevronUp className="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
+          ) : (
+            <ChevronDown className="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
+          )}
+        </button>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => onSelectView(false)}
+          aria-pressed={!review}
+          className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-2 text-sm font-medium transition-colors ${
+            !review
+              ? 'bg-slate-900 text-white'
+              : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          <BookOpen className="h-4 w-4" aria-hidden="true" />
+          Полный разбор билета
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            if (!review) setReviewModule(null);
+            onSelectView(true);
+          }}
+          aria-pressed={review}
+          className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-2 text-sm font-medium transition-colors ${
+            review
+              ? 'bg-sky-700 text-white'
+              : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          <Zap className="h-4 w-4" aria-hidden="true" />
+          Шпаргалка перед зачётом
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(16rem,19rem)_minmax(0,1fr)] lg:items-start xl:gap-9">
         {/* Left Navigation Rail */}
         <aside
+          id="ticket-index"
+          ref={ticketIndex}
+          tabIndex={-1}
           className={`${
             mobileListOpen ? 'block' : 'hidden'
-          } lg:block lg:col-span-4 rounded-lg border border-slate-200 bg-white`}
+          } fixed inset-x-4 top-[7.25rem] z-20 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg sm:top-[7.75rem] lg:sticky lg:inset-x-auto lg:top-20 lg:z-auto lg:block lg:shadow-none`}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && mobileListOpen) {
+              setMobileListOpen(false);
+              mobilePicker.current?.focus();
+            }
+          }}
         >
           <div className="border-b border-slate-200 p-4">
             <div className="flex items-center justify-between gap-2 mb-3">
@@ -176,7 +225,7 @@ export function QuestionGuide({
             </div>
           </div>
 
-          <div className="max-h-[420px] lg:max-h-[calc(100vh-18rem)] overflow-y-auto divide-y divide-slate-100">
+          <div ref={ticketList} className="relative max-h-[calc(100dvh-17rem)] divide-y divide-slate-100 overflow-y-auto overscroll-contain lg:max-h-[calc(100dvh-19rem)]">
             {MODULES.map((mod) => {
               const items = filteredQuestions.filter((q) => q.moduleId === mod.id);
               if (items.length === 0) return null;
@@ -191,17 +240,12 @@ export function QuestionGuide({
                       const done = masteredIds.includes(item.id);
                       return (
                         <li key={item.id}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onSelectId(item.id);
-                              setMobileListOpen(false);
-                              if (viewMode === 'cram') {
-                                setViewMode('full');
-                              }
-                            }}
+                          <a
+                            href={ticketHash(item.id)}
+                            onClick={(event) => followTicket(event, item.id)}
+                            aria-current={active && !review ? 'page' : undefined}
                             className={`flex w-full items-start gap-3 px-4 py-2.5 text-left text-sm transition-colors ${
-                              active && viewMode === 'full'
+                              active && !review
                                 ? 'bg-sky-50 text-sky-950 font-semibold'
                                 : 'text-slate-700 hover:bg-slate-50'
                             }`}
@@ -210,7 +254,7 @@ export function QuestionGuide({
                               className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border text-xs font-mono tabular-nums ${
                                 done
                                   ? 'border-emerald-600 bg-emerald-600 text-white'
-                                  : active && viewMode === 'full'
+                                  : active && !review
                                     ? 'border-sky-600 bg-white text-sky-700'
                                     : 'border-slate-300 bg-white text-slate-500'
                               }`}
@@ -218,7 +262,7 @@ export function QuestionGuide({
                               {done ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : item.id}
                             </span>
                             <span className="leading-snug">{item.shortTitle}</span>
-                          </button>
+                          </a>
                         </li>
                       );
                     })}
@@ -235,25 +279,35 @@ export function QuestionGuide({
         </aside>
 
         {/* Main Exam Answer Workspace */}
-        {viewMode === 'cram' ? (
-          <section className="lg:col-span-8 space-y-4">
-            <div className="rounded-lg border border-sky-200 bg-sky-50/70 p-4 sm:p-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h1 className="text-lg sm:text-xl font-bold text-slate-900">
-                    Шпаргалка перед зачётом · быстрый повтор всех билетов
-                  </h1>
-                  <p className="mt-0.5 text-sm text-slate-600">
-                    Только суть каждого вопроса: главная формула, ключевые тезисы ответа и ловушки преподавателя.
-                  </p>
-                </div>
-                <span className="font-mono text-xs font-semibold text-sky-800">
-                  Показано: {filteredQuestions.length} / {totalCount}
-                </span>
+        {review ? (
+          <section className="min-w-0 space-y-4">
+            <div className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5">
+              <h1 tabIndex={-1} className="text-xl font-bold text-slate-900">
+                Шпаргалка перед зачётом
+              </h1>
+              <div className="mt-3 flex flex-wrap items-end justify-between gap-2">
+                <label className="w-full text-sm font-medium text-slate-700 sm:w-auto">
+                  Раздел курса
+                  <select
+                    value={activeReviewModule}
+                    onChange={(event) => setReviewModule(event.target.value)}
+                    className="mt-1 block min-h-11 w-full rounded-md border border-slate-300 bg-white px-2.5 text-slate-900 sm:max-w-sm"
+                  >
+                    {MODULES.map((module) => <option key={module.id} value={module.id}>{module.title}</option>)}
+                    <option value="all">Все разделы</option>
+                  </select>
+                </label>
+                <span className="text-sm text-slate-600" role="status">Показано: {reviewQuestions.length} / {totalCount}</span>
               </div>
             </div>
 
-            {filteredQuestions.map((item) => {
+            {reviewQuestions.length === 0 && (
+              <p className="rounded-lg border border-slate-200 bg-white p-5 text-sm text-slate-600">
+                В этом разделе нет вопросов по текущему фильтру.
+              </p>
+            )}
+
+            {reviewQuestions.map((item) => {
               const done = masteredIds.includes(item.id);
               return (
                 <article
@@ -287,40 +341,32 @@ export function QuestionGuide({
                         <CheckSquare className="h-3 w-3" aria-hidden="true" />
                         Тест
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onSelectId(item.id);
-                          setViewMode('full');
-                        }}
+                      <a
+                        href={ticketHash(item.id)}
+                        onClick={(event) => followTicket(event, item.id)}
                         className="inline-flex items-center gap-1 rounded bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white hover:bg-slate-800"
                       >
                         Полный разбор
-                      </button>
+                      </a>
                     </div>
                   </div>
 
-                  <h2 className="text-base sm:text-lg font-bold text-slate-900 leading-snug">
-                    {item.question}
+                  <h2 className="whitespace-pre-line text-base sm:text-lg font-bold text-slate-900 leading-snug">
+                    <StudyText text={item.question} />
                   </h2>
 
-                  <div className="rounded border border-sky-200 bg-sky-50/70 px-3.5 py-2.5 font-mono text-xs sm:text-sm font-semibold text-slate-900 break-words">
-                    {item.keyFormula}
-                  </div>
+                  <FormulaBlock formula={item.keyFormula} />
 
-                  <ul className="space-y-1.5 text-sm leading-relaxed text-slate-800">
+                  <ul className="study-prose list-disc space-y-3 pl-5 text-slate-800">
                     {item.quickSummary.map((point) => (
-                      <li key={point} className="flex gap-2">
-                        <span className="font-mono font-bold text-sky-700">•</span>
-                        <span>{point}</span>
-                      </li>
+                      <li key={point}><StudySummaryPoint text={point} /></li>
                     ))}
                   </ul>
 
                   {item.traps.length > 0 && (
                     <div className="rounded border border-amber-200 bg-amber-50/70 px-3.5 py-2 text-xs sm:text-sm text-amber-950">
                       <span className="font-bold">Ловушка: </span>
-                      {item.traps[0]}
+                      <StudyParagraphs text={item.traps[0]} />
                     </div>
                   )}
                 </article>
@@ -328,7 +374,7 @@ export function QuestionGuide({
             })}
           </section>
         ) : (
-          <section className="lg:col-span-8 rounded-lg border border-slate-200 bg-white">
+          <section className="min-w-0 rounded-lg border border-slate-200 bg-white">
             <div className="border-b border-slate-200 p-5 sm:p-7">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500">
@@ -358,97 +404,117 @@ export function QuestionGuide({
                 </button>
               </div>
 
-              <h1 className="mt-3 text-xl sm:text-2xl font-bold leading-snug text-slate-900">
-                {currentQuestion.question}
+              <h1 tabIndex={-1} className="mt-3 max-w-[42ch] whitespace-pre-line text-xl font-bold leading-snug tracking-tight text-slate-900 sm:text-[1.75rem]">
+                <StudyText text={currentQuestion.question} />
               </h1>
 
-              {/* Enlarged Quick Summary / Pre-Exam Review Card */}
-              <div className="mt-5 rounded-lg border border-sky-200 bg-sky-50/75 p-4 sm:p-5 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-sky-900">
-                    <Zap className="h-4 w-4 text-sky-700" aria-hidden="true" />
-                    <span>Краткая форма ответа · повторить перед зачётом</span>
-                  </div>
+              <div className="mt-5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                  <h2 className="text-sm font-semibold text-slate-900">Главное</h2>
                   <button
                     type="button"
                     onClick={() => onOpenQuizForTicket(currentQuestion.id)}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-sky-800 hover:text-sky-950"
+                    className="inline-flex min-h-9 items-center gap-1 text-xs font-semibold text-sky-800 hover:underline"
                   >
                     <CheckSquare className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Проверить себя в тесте</span>
                   </button>
                 </div>
 
-                <div className="rounded-md border border-sky-200 bg-white px-3.5 py-2.5 font-mono text-sm font-semibold text-slate-900 break-words">
-                  {currentQuestion.keyFormula}
-                </div>
+                <FormulaBlock formula={currentQuestion.keyFormula} />
 
-                <ul className="space-y-2 text-sm leading-relaxed text-slate-800">
-                  {currentQuestion.quickSummary.map((point) => (
-                    <li key={point} className="flex gap-2.5">
-                      <span className="mt-0.5 font-mono font-bold text-sky-700">→</span>
-                      <span>{point}</span>
-                    </li>
-                  ))}
-                </ul>
+                <details key={currentQuestion.id} className="pt-1 text-slate-800">
+                  <summary className="w-fit cursor-pointer py-2 text-sm font-semibold text-sky-900">
+                    Краткая форма ответа
+                  </summary>
+                  <ul className="study-prose list-disc space-y-3 pb-2 pl-5">
+                    {currentQuestion.quickSummary.map((point) => (
+                      <li key={point}><StudySummaryPoint text={point} /></li>
+                    ))}
+                  </ul>
+                </details>
               </div>
+
+              <nav aria-label="В этом билете" className="mt-4 border-t border-slate-100 pt-4">
+                <h2 className="text-sm font-semibold text-slate-900">В этом билете</h2>
+                <ul className="mt-1 grid gap-x-5 text-sm sm:grid-cols-2">
+                  {currentQuestion.prerequisites.length > 0 && (
+                    <li>
+                      <a className="study-outline-link" href={ticketHash(currentQuestion.id, 'prerequisites')} onClick={(event) => followTicket(event, currentQuestion.id, 'prerequisites')}>
+                        Что нужно знать
+                      </a>
+                    </li>
+                  )}
+                  {currentQuestion.sections.map((entry, index) => {
+                    const anchor: TicketAnchor = `section-${index + 1}`;
+                    return (
+                      <li key={entry.title}>
+                        <a className="study-outline-link" href={ticketHash(currentQuestion.id, anchor)} onClick={(event) => followTicket(event, currentQuestion.id, anchor)}>
+                          <span><StudyText text={entry.title} /></span>
+                        </a>
+                      </li>
+                    );
+                  })}
+                  {currentQuestion.traps.length > 0 && (
+                    <li>
+                      <a className="study-outline-link" href={ticketHash(currentQuestion.id, 'traps')} onClick={(event) => followTicket(event, currentQuestion.id, 'traps')}>
+                        Ловушки на зачёте
+                      </a>
+                    </li>
+                  )}
+                </ul>
+              </nav>
             </div>
 
             {/* Prerequisite Theory Lead-in */}
             {currentQuestion.prerequisites.length > 0 && (
-              <div className="border-b border-slate-200 bg-slate-50/60 px-5 py-4 sm:px-7">
-                <button
-                  type="button"
-                  onClick={() => setPrereqOpen((v) => !v)}
-                  aria-expanded={prereqOpen}
-                  className="flex w-full items-center justify-between gap-2 text-left"
-                >
-                  <span className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700">
-                    <Layers className="h-4 w-4 text-sky-700" aria-hidden="true" />
-                    <span>
-                      Подводка к теории · что нужно знать до этого вопроса (
-                      {currentQuestion.prerequisites.length})
+              <div className="border-b border-slate-200 px-5 py-4 sm:px-7">
+                <h2 id={`ticket-${currentQuestion.id}-prerequisites`} tabIndex={-1} className="study-anchor">
+                  <button
+                    type="button"
+                    onClick={() => setPrereqOpen((v) => !v)}
+                    aria-expanded={prereqOpen}
+                    className="flex min-h-11 w-full items-center justify-between gap-2 text-left"
+                  >
+                    <span className="inline-flex items-center gap-2 text-base font-semibold text-slate-900">
+                      <Layers className="h-4 w-4 shrink-0 text-slate-600" aria-hidden="true" />
+                      Что нужно знать ({currentQuestion.prerequisites.length})
                     </span>
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-500">
-                    <span>{prereqOpen ? 'Свернуть' : 'Развернуть'}</span>
                     {prereqOpen ? (
-                      <ChevronUp className="h-4 w-4" aria-hidden="true" />
+                      <ChevronUp className="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
                     ) : (
-                      <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                      <ChevronDown className="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
                     )}
-                  </span>
-                </button>
+                  </button>
+                </h2>
 
                 {prereqOpen && (
-                  <div className="mt-3 grid grid-cols-1 gap-3">
-                    {currentQuestion.prerequisites.map((pre) => (
-                      <div
-                        key={pre.term}
-                        className="rounded-md border border-slate-200 bg-white p-3.5 sm:p-4"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <h2 className="text-sm font-semibold text-slate-900">{pre.term}</h2>
-                          {pre.relatedQuestionId !== undefined && (
-                            <button
-                              type="button"
-                              onClick={() => onSelectId(pre.relatedQuestionId!)}
-                              className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:text-sky-900"
-                            >
-                              <span>Повторить вопрос №{pre.relatedQuestionId}</span>
-                              <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-                            </button>
-                          )}
-                        </div>
-                        <p className="mt-1.5 text-xs sm:text-sm leading-relaxed text-slate-700">
-                          {pre.summary}
-                        </p>
-                        <p className="mt-2 rounded border border-slate-200 bg-slate-50 px-3 py-2 text-xs sm:text-sm leading-relaxed text-slate-800">
-                          <span className="font-semibold text-slate-900">На пальцах: </span>
-                          {pre.intuition}
-                        </p>
-                      </div>
-                    ))}
+                  <div className="mt-3 grid grid-cols-1 divide-y divide-slate-200">
+                    {currentQuestion.prerequisites.map((pre) => {
+                      const related = EXAM_QUESTIONS.find((item) => item.id === pre.relatedQuestionId);
+                      const relatedLink = related && (
+                        <a
+                          href={ticketHash(related.id)}
+                          onClick={(event) => followTicket(event, related.id)}
+                          className="study-outline-link inline-flex items-center gap-1 font-medium"
+                        >
+                          Билет №{related.id} · {related.shortTitle}
+                          <ArrowUpRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        </a>
+                      );
+
+                      return (
+                        <article key={pre.term} className="study-prose min-w-0 space-y-3 pb-4 pt-4 first:pt-0">
+                          <h3 className="text-base font-semibold leading-snug text-slate-950 sm:text-lg"><StudyText text={pre.term} /></h3>
+                          <div className="text-slate-800"><StudyParagraphs text={pre.summary} /></div>
+                          <div className="border-l-2 border-slate-300 pl-3 text-slate-700">
+                            <p className="font-semibold text-slate-900">На пальцах</p>
+                            <StudyParagraphs text={pre.intuition} />
+                          </div>
+                          {relatedLink && <p className="text-sm">{relatedLink}</p>}
+                        </article>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -458,48 +524,35 @@ export function QuestionGuide({
             <div className="divide-y divide-slate-100 p-5 sm:p-7 space-y-6">
               {currentQuestion.sections.map((sec, idx) => (
                 <div key={sec.title} className={idx > 0 ? 'pt-6' : ''}>
-                  <h3 className="text-base sm:text-lg font-semibold text-slate-900">{sec.title}</h3>
+                  <h2 id={`ticket-${currentQuestion.id}-section-${idx + 1}`} tabIndex={-1} className="study-anchor max-w-[48ch] text-lg font-semibold leading-snug text-slate-900 sm:text-xl">
+                    <StudyText text={sec.title} />
+                  </h2>
 
-                  <div className="mt-2.5">
-                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                      Формально (как отвечать на зачёте)
-                    </div>
-                    <p className="mt-1 whitespace-pre-line text-sm sm:text-[15px] leading-relaxed text-slate-800">
-                      {sec.body}
-                    </p>
-                  </div>
+                  <div className="study-prose mt-3 text-slate-800"><StudyAnswerBody body={sec.body} /></div>
 
-                  <div className="mt-3 rounded-md border border-emerald-200 bg-emerald-50/50 px-4 py-3">
-                    <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-900">
+                  {sec.formula && <div className="mt-4"><FormulaBlock formula={sec.formula} /></div>}
+
+                  <div className="mt-4 rounded-md border-l-2 border-emerald-400 bg-emerald-50/60 px-4 py-3">
+                    <div className="flex items-center gap-1.5 text-sm font-semibold text-emerald-950">
                       <Lightbulb className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
-                      <span>На пальцах (смысл и интуиция)</span>
+                      <span>На пальцах</span>
                     </div>
-                    <p className="mt-1 whitespace-pre-line text-sm leading-relaxed text-slate-800">
-                      {sec.intuitive}
-                    </p>
+                    <div className="study-prose mt-1 text-slate-800"><StudyIntuition text={sec.intuitive} /></div>
                   </div>
 
-                  {sec.formula && (
-                    <pre className="mt-3 overflow-x-auto whitespace-pre-wrap rounded-md border border-slate-200 bg-slate-50 px-4 py-3 font-mono text-sm text-slate-900">
-                      {sec.formula}
-                    </pre>
-                  )}
                 </div>
               ))}
 
               {currentQuestion.traps.length > 0 && (
                 <div className="pt-6">
-                  <div className="rounded-md border border-amber-300 bg-amber-50/70 p-4 sm:p-5">
-                    <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-900">
+                  <div className="rounded-md border-l-2 border-amber-400 bg-amber-50/70 p-4 sm:p-5">
+                    <h2 id={`ticket-${currentQuestion.id}-traps`} tabIndex={-1} className="study-anchor flex items-center gap-2 text-sm font-semibold text-amber-950">
                       <AlertTriangle className="h-4 w-4 text-amber-700" aria-hidden="true" />
                       <span>Ловушка на зачёте · на что смотрит преподаватель</span>
-                    </div>
-                    <ul className="mt-2.5 space-y-2 text-sm leading-relaxed text-amber-950">
+                    </h2>
+                    <ul className="study-prose mt-2.5 list-disc space-y-2 pl-5 text-amber-950">
                       {currentQuestion.traps.map((trap) => (
-                        <li key={trap} className="flex gap-2">
-                          <span className="font-mono text-amber-700">•</span>
-                          <span>{trap}</span>
-                        </li>
+                        <li key={trap}><StudyParagraphs text={trap} /></li>
                       ))}
                     </ul>
                   </div>
@@ -508,7 +561,7 @@ export function QuestionGuide({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/70 px-5 py-4 sm:px-7">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   disabled={currentQuestion.id <= 1}
