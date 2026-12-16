@@ -46,14 +46,15 @@ export function Header({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectSection(item.id)}
+                aria-current={isActive ? 'page' : undefined}
                 className={`whitespace-nowrap shrink-0 rounded-md px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs sm:text-sm font-medium transition-colors ${
                   isActive
                     ? 'bg-slate-900 text-white'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                 }`}
               >
-                <span className="sm:hidden">{item.mobileLabel}</span>
-                <span className="hidden sm:inline">{item.label}</span>
+                <span className="xl:hidden">{item.mobileLabel}</span>
+                <span className="hidden xl:inline">{item.label}</span>
               </button>
             );
           })}
